@@ -1,0 +1,70 @@
+name: Sync to Google Drive
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '.github/workflows/sync-gdrive.yml'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Test without copying files'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-gdrive
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GDRIVE_DEST: gdrive:GitHub/seis_interp
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install rclone
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rclone
+
+      - name: Configure rclone
+        env:
+          RCLONE_CONFIG_CONTENT: ${{ secrets.RCLONE_CONFIG }}
+        run: |
+          test -n "$RCLONE_CONFIG_CONTENT" || { echo "RCLONE_CONFIG secret is missing"; exit 1; }
+          umask 077
+          mkdir -p ~/.config/rclone
+          printf '%s\n' "$RCLONE_CONFIG_CONTENT" > ~/.config/rclone/rclone.conf
+
+      - name: Copy to Google Drive
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          args=()
+          if [ "$DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          fi
+          rclone copy . "$GDRIVE_DEST" \
+            --exclude "/.git/**" \
+            --exclude "/.github/**" \
+            --exclude "**/.env" \
+            --exclude "**/.env.*" \
+            --exclude "**/__pycache__/**" \
+            --checksum \
+            --log-level INFO \
+            "${args[@]}"
+
+      - name: Remove temporary credentials
+        if: always()
+        run: rm -f ~/.config/rclone/rclone.conf
